@@ -1,0 +1,170 @@
+import { sql } from 'drizzle-orm';
+import { getDb } from '@/db';
+
+// Shared CTE fragment: latest vs. an older snapshot (>= toleranceHours back) per video,
+// used to derive a views/hour growth velocity. toleranceHours is slightly less than the
+// requested window to absorb cron scheduling jitter.
+function growthCte(toleranceHours: number) {
+  const hours = Math.max(1, Math.round(toleranceHours));
+  return sql`
+    select v.id as video_id, v.channel_id, v.title, v.thumbnail_url, v.published_at,
+      latest.view_count::float8 as views_now,
+      latest.captured_at as latest_captured_at,
+      prev.view_count::float8 as views_prev,
+      prev.captured_at as prev_captured_at,
+      case when prev.view_count is null then null
+        else (latest.view_count - prev.view_count)::float8
+          / greatest(extract(epoch from (latest.captured_at - prev.captured_at)) / 3600.0, 0.5)
+      end as views_per_hour
+    from videos v
+    join lateral (
+      select view_count, captured_at from video_snapshots
+      where video_id = v.id order by captured_at desc limit 1
+    ) latest on true
+    left join lateral (
+      select view_count, captured_at from video_snapshots
+      where video_id = v.id and captured_at <= latest.captured_at - make_interval(hours => ${hours})
+      order by captured_at desc limit 1
+    ) prev on true
+  `;
+}
+
+const NICHE_TAGS_SUBQUERY = sql`(
+  select array_agg(distinct n.slug) from video_niches vn
+  join niches n on n.id = vn.niche_id
+  where vn.video_id = g.video_id
+)`;
+
+export interface GrowingVideo {
+  [key: string]: unknown;
+  video_id: string;
+  title: string;
+  thumbnail_url: string | null;
+  channel_id: string;
+  channel_title: string;
+  views_now: number;
+  views_per_hour: number;
+  published_at: string;
+  niche_slugs: string[] | null;
+}
+
+export async function getTopGrowingVideos(args: {
+  nicheSlug?: string;
+  windowHours?: number;
+  limit?: number;
+}): Promise<GrowingVideo[]> {
+  const { nicheSlug, windowHours = 24, limit = 10 } = args;
+  const db = getDb();
+  const tolerance = windowHours - 4;
+
+  const nicheFilter = nicheSlug
+    ? sql`and exists (
+        select 1 from video_niches vn join niches n on n.id = vn.niche_id
+        where vn.video_id = g.video_id and n.slug = ${nicheSlug}
+      )`
+    : sql``;
+
+  const result = await db.execute<GrowingVideo>(sql`
+    with growth as (${growthCte(tolerance)})
+    select g.video_id, g.title, g.thumbnail_url, g.channel_id, c.title as channel_title,
+      g.views_now, g.views_per_hour, g.published_at,
+      ${NICHE_TAGS_SUBQUERY} as niche_slugs
+    from growth g
+    join channels c on c.id = g.channel_id
+    where g.views_per_hour is not null
+    ${nicheFilter}
+    order by g.views_per_hour desc
+    limit ${limit}
+  `);
+  return result.rows;
+}
+
+export interface NicheLeaderboardRow {
+  [key: string]: unknown;
+  slug: string;
+  label: string;
+  tracked_videos: number;
+  avg_views_per_hour: number;
+  top_views_per_hour: number;
+}
+
+export async function getNicheLeaderboard(args: {
+  windowHours?: number;
+  limit?: number;
+}): Promise<NicheLeaderboardRow[]> {
+  const { windowHours = 24, limit = 10 } = args;
+  const db = getDb();
+  const tolerance = windowHours - 4;
+
+  const result = await db.execute<NicheLeaderboardRow>(sql`
+    with growth as (${growthCte(tolerance)})
+    select n.slug, n.label,
+      count(distinct vn.video_id)::int as tracked_videos,
+      avg(g.views_per_hour) as avg_views_per_hour,
+      max(g.views_per_hour) as top_views_per_hour
+    from niches n
+    join video_niches vn on vn.niche_id = n.id
+    join growth g on g.video_id = vn.video_id
+    where g.views_per_hour is not null
+    group by n.id, n.slug, n.label
+    order by avg_views_per_hour desc
+    limit ${limit}
+  `);
+  return result.rows;
+}
+
+export interface SmallChannelBreakout extends GrowingVideo {
+  subscriber_count: number;
+}
+
+export async function getSmallChannelBreakouts(args: {
+  maxSubscribers?: number;
+  windowHours?: number;
+  limit?: number;
+}): Promise<SmallChannelBreakout[]> {
+  const { maxSubscribers = 50000, windowHours = 48, limit = 10 } = args;
+  const db = getDb();
+  const tolerance = windowHours - 4;
+
+  const result = await db.execute<SmallChannelBreakout>(sql`
+    with growth as (${growthCte(tolerance)}),
+    latest_channel as (
+      select distinct on (channel_id) channel_id, subscriber_count::float8 as subscriber_count, captured_at
+      from channel_snapshots
+      order by channel_id, captured_at desc
+    )
+    select g.video_id, g.title, g.thumbnail_url, g.channel_id, c.title as channel_title,
+      g.views_now, g.views_per_hour, g.published_at,
+      lc.subscriber_count,
+      ${NICHE_TAGS_SUBQUERY} as niche_slugs
+    from growth g
+    join channels c on c.id = g.channel_id
+    join latest_channel lc on lc.channel_id = g.channel_id
+    where g.views_per_hour is not null
+      and lc.subscriber_count > 0
+      and lc.subscriber_count <= ${maxSubscribers}
+    order by g.views_per_hour desc
+    limit ${limit}
+  `);
+  return result.rows;
+}
+
+export interface NicheMatch {
+  [key: string]: unknown;
+  slug: string;
+  label: string;
+}
+
+export async function searchNiches(query: string): Promise<NicheMatch[]> {
+  const db = getDb();
+  const pattern = `%${query}%`;
+
+  const result = await db.execute<NicheMatch>(sql`
+    select slug, label from niches
+    where label ilike ${pattern}
+      or slug ilike ${pattern}
+      or exists (select 1 from unnest(seed_queries) sq where sq ilike ${pattern})
+    limit 10
+  `);
+  return result.rows;
+}
