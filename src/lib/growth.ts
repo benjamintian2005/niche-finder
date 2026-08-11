@@ -1,6 +1,17 @@
 import { sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 
+// YouTube's own Shorts cutoff (raised from 60s to 180s in 2024).
+const SHORT_MAX_SECONDS = 180;
+
+export type ContentFormat = 'short' | 'long';
+
+function formatFilter(format?: ContentFormat) {
+  if (format === 'short') return sql`and g.format = 'short'`;
+  if (format === 'long') return sql`and g.format = 'long'`;
+  return sql``;
+}
+
 // Shared CTE fragment: latest vs. an older snapshot per video, used to derive a views/hour
 // growth velocity. toleranceHours is slightly less than the requested window to absorb cron
 // scheduling jitter. If no snapshot is that old yet (e.g. a video was only discovered
@@ -14,10 +25,21 @@ import { getDb } from '@/db';
 // the uploader, so a null language is treated as "unknown" and kept rather than assumed
 // non-English (language is only populated after a video's first refresh cycle — see
 // getVideosStats in youtube.ts).
+//
+// Also exposes a `format` column (short/long/unknown) derived from duration_seconds, which is
+// likewise only populated after a video's first refresh cycle — untracked-duration videos
+// report 'unknown' and are excluded when a caller filters by format, but still show up
+// unfiltered.
 function growthCte(toleranceHours: number) {
   const hours = Math.max(1, Math.round(toleranceHours));
   return sql`
     select v.id as video_id, v.channel_id, v.title, v.thumbnail_url, v.published_at,
+      v.duration_seconds,
+      case
+        when v.duration_seconds is null then 'unknown'
+        when v.duration_seconds <= ${SHORT_MAX_SECONDS} then 'short'
+        else 'long'
+      end as format,
       latest.view_count::float8 as views_now,
       latest.captured_at as latest_captured_at,
       prev.view_count::float8 as views_prev,
@@ -66,15 +88,18 @@ export interface GrowingVideo {
   views_now: number;
   views_per_hour: number;
   published_at: string;
+  duration_seconds: number | null;
+  format: ContentFormat | 'unknown';
   niche_slugs: string[] | null;
 }
 
 export async function getTopGrowingVideos(args: {
   nicheSlug?: string;
   windowHours?: number;
+  format?: ContentFormat;
   limit?: number;
 }): Promise<GrowingVideo[]> {
-  const { nicheSlug, windowHours = 24, limit = 10 } = args;
+  const { nicheSlug, windowHours = 24, format, limit = 10 } = args;
   const db = getDb();
   const tolerance = windowHours - 4;
 
@@ -88,12 +113,13 @@ export async function getTopGrowingVideos(args: {
   const result = await db.execute<GrowingVideo>(sql`
     with growth as (${growthCte(tolerance)})
     select g.video_id, g.title, g.thumbnail_url, g.channel_id, c.title as channel_title,
-      g.views_now, g.views_per_hour, g.published_at,
+      g.views_now, g.views_per_hour, g.published_at, g.duration_seconds, g.format,
       ${NICHE_TAGS_SUBQUERY} as niche_slugs
     from growth g
     join channels c on c.id = g.channel_id
     where g.views_per_hour is not null
     ${nicheFilter}
+    ${formatFilter(format)}
     order by g.views_per_hour desc
     limit ${limit}
   `);
@@ -111,9 +137,10 @@ export interface NicheLeaderboardRow {
 
 export async function getNicheLeaderboard(args: {
   windowHours?: number;
+  format?: ContentFormat;
   limit?: number;
 }): Promise<NicheLeaderboardRow[]> {
-  const { windowHours = 24, limit = 10 } = args;
+  const { windowHours = 24, format, limit = 10 } = args;
   const db = getDb();
   const tolerance = windowHours - 4;
 
@@ -127,6 +154,7 @@ export async function getNicheLeaderboard(args: {
     join video_niches vn on vn.niche_id = n.id
     join growth g on g.video_id = vn.video_id
     where g.views_per_hour is not null
+    ${formatFilter(format)}
     group by n.id, n.slug, n.label
     order by avg_views_per_hour desc
     limit ${limit}
@@ -141,9 +169,10 @@ export interface SmallChannelBreakout extends GrowingVideo {
 export async function getSmallChannelBreakouts(args: {
   maxSubscribers?: number;
   windowHours?: number;
+  format?: ContentFormat;
   limit?: number;
 }): Promise<SmallChannelBreakout[]> {
-  const { maxSubscribers = 50000, windowHours = 48, limit = 10 } = args;
+  const { maxSubscribers = 50000, windowHours = 48, format, limit = 10 } = args;
   const db = getDb();
   const tolerance = windowHours - 4;
 
@@ -155,7 +184,7 @@ export async function getSmallChannelBreakouts(args: {
       order by channel_id, captured_at desc
     )
     select g.video_id, g.title, g.thumbnail_url, g.channel_id, c.title as channel_title,
-      g.views_now, g.views_per_hour, g.published_at,
+      g.views_now, g.views_per_hour, g.published_at, g.duration_seconds, g.format,
       lc.subscriber_count,
       ${NICHE_TAGS_SUBQUERY} as niche_slugs
     from growth g
@@ -164,6 +193,7 @@ export async function getSmallChannelBreakouts(args: {
     where g.views_per_hour is not null
       and lc.subscriber_count > 0
       and lc.subscriber_count <= ${maxSubscribers}
+    ${formatFilter(format)}
     order by g.views_per_hour desc
     limit ${limit}
   `);

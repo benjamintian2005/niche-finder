@@ -12,8 +12,24 @@ interface VideoRow {
   viewsNow: number;
   viewsPerHour: number;
   subscriberCount?: number;
+  format: 'short' | 'long' | 'unknown';
   nicheSlugs: string[];
   fromTool: string;
+}
+
+function formatBadge(format: VideoRow['format']) {
+  if (format === 'unknown') return <span className="text-zinc-400">—</span>;
+  return (
+    <span
+      className={
+        format === 'short'
+          ? 'inline-block rounded px-1.5 py-0.5 text-xs bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
+          : 'inline-block rounded px-1.5 py-0.5 text-xs bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
+      }
+    >
+      {format === 'short' ? 'Short' : 'Long'}
+    </span>
+  );
 }
 
 interface NicheRow {
@@ -54,6 +70,7 @@ function extractRows(message: UIMessage | undefined): { videos: VideoRow[]; nich
           viewsNow: row.views_now,
           viewsPerHour: row.views_per_hour,
           subscriberCount: 'subscriber_count' in row ? (row.subscriber_count as number) : undefined,
+          format: row.format,
           nicheSlugs: row.niche_slugs ?? [],
           fromTool: toolName,
         });
@@ -124,6 +141,7 @@ export function SourcesTable({ message }: { message: UIMessage | undefined }) {
                   <th className="px-3 py-2 font-medium">Video</th>
                   <th className="px-3 py-2 font-medium">Channel</th>
                   <th className="px-3 py-2 font-medium">Niche</th>
+                  <th className="px-3 py-2 font-medium">Format</th>
                   <th className="px-3 py-2 font-medium text-right">Views</th>
                   <th className="px-3 py-2 font-medium text-right">Growth/hr</th>
                   <th className="px-3 py-2 font-medium text-right">Subs</th>
@@ -148,6 +166,7 @@ export function SourcesTable({ message }: { message: UIMessage | undefined }) {
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap">{v.channelTitle}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{v.nicheSlugs.join(', ')}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">{formatBadge(v.format)}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">{formatNumber(v.viewsNow)}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap font-medium text-emerald-600 dark:text-emerald-400">
                       +{formatNumber(v.viewsPerHour)}

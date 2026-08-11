@@ -97,12 +97,12 @@ async function runRefresh() {
         commentCount: v.commentCount,
       })),
     );
-    // keep the detected language fresh (used by growth.ts to scope to English content)
+    // keep detected language + duration fresh (used by growth.ts to scope to English/shorts vs long-form)
     await Promise.all(
       videoStats.map((v) =>
         db
           .update(videos)
-          .set({ language: v.language })
+          .set({ language: v.language, durationSeconds: v.durationSeconds })
           .where(sql`${videos.id} = ${v.videoId}`),
       ),
     );
