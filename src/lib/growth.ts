@@ -1,9 +1,13 @@
 import { sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 
-// Shared CTE fragment: latest vs. an older snapshot (>= toleranceHours back) per video,
-// used to derive a views/hour growth velocity. toleranceHours is slightly less than the
-// requested window to absorb cron scheduling jitter.
+// Shared CTE fragment: latest vs. an older snapshot per video, used to derive a views/hour
+// growth velocity. toleranceHours is slightly less than the requested window to absorb cron
+// scheduling jitter. If no snapshot is that old yet (e.g. a video was only discovered
+// recently, or tracking itself is new), falls back to the oldest snapshot available for that
+// video instead of excluding it — views_per_hour is still normalized by the actual elapsed
+// time between snapshots, so a shorter-than-requested window just yields a noisier estimate
+// rather than no estimate at all.
 function growthCte(toleranceHours: number) {
   const hours = Math.max(1, Math.round(toleranceHours));
   return sql`
@@ -25,6 +29,16 @@ function growthCte(toleranceHours: number) {
       select view_count, captured_at from video_snapshots
       where video_id = v.id and captured_at <= latest.captured_at - make_interval(hours => ${hours})
       order by captured_at desc limit 1
+    ) prev_in_window on true
+    left join lateral (
+      select view_count, captured_at from video_snapshots
+      where video_id = v.id and captured_at < latest.captured_at
+      order by captured_at asc limit 1
+    ) prev_earliest on true
+    left join lateral (
+      select
+        coalesce(prev_in_window.view_count, prev_earliest.view_count) as view_count,
+        coalesce(prev_in_window.captured_at, prev_earliest.captured_at) as captured_at
     ) prev on true
   `;
 }
