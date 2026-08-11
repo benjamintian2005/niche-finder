@@ -5,6 +5,7 @@ import type { GrowingVideo, SmallChannelBreakout, NicheLeaderboardRow } from '@/
 
 interface VideoRow {
   key: string;
+  videoId: string;
   title: string;
   channelTitle: string;
   thumbnailUrl: string | null;
@@ -46,6 +47,7 @@ function extractRows(message: UIMessage | undefined): { videos: VideoRow[]; nich
       for (const row of output as (GrowingVideo | SmallChannelBreakout)[]) {
         videos.push({
           key: `${part.toolCallId}-${row.video_id}`,
+          videoId: row.video_id,
           title: row.title,
           channelTitle: row.channel_title,
           thumbnailUrl: row.thumbnail_url ?? null,
@@ -130,12 +132,19 @@ export function SourcesTable({ message }: { message: UIMessage | undefined }) {
               <tbody>
                 {videos.map((v) => (
                   <tr key={v.key} className="border-t border-zinc-200 dark:border-zinc-800 align-top">
-                    <td className="px-3 py-2 flex gap-2 items-start">
-                      {v.thumbnailUrl && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={v.thumbnailUrl} alt="" className="w-16 h-9 object-cover rounded shrink-0" />
-                      )}
-                      <span className="max-w-xs">{v.title}</span>
+                    <td className="px-3 py-2">
+                      <a
+                        href={`https://www.youtube.com/watch?v=${v.videoId}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex gap-2 items-start hover:underline"
+                      >
+                        {v.thumbnailUrl && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={v.thumbnailUrl} alt="" className="w-16 h-9 object-cover rounded shrink-0" />
+                        )}
+                        <span className="max-w-xs">{v.title}</span>
+                      </a>
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap">{v.channelTitle}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{v.nicheSlugs.join(', ')}</td>
