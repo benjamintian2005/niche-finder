@@ -41,6 +41,10 @@ export async function searchVideos(
     order: 'viewCount',
     q: query,
     maxResults: String(opts.maxResults ?? 50),
+    // Scoped to English content for now — biases relevance ranking toward English results.
+    // Not a hard filter (YouTube search doesn't offer one); getVideosStats below captures
+    // each video's actual defaultAudioLanguage so growth.ts can enforce a real filter.
+    relevanceLanguage: 'en',
   });
   if (opts.publishedAfter) {
     params.set('publishedAfter', opts.publishedAfter.toISOString());
@@ -82,6 +86,7 @@ export interface VideoStats {
   thumbnailUrl: string | null;
   publishedAt: string;
   durationSeconds: number;
+  language: string | null;
   viewCount: number;
   likeCount: number | null;
   commentCount: number | null;
@@ -110,6 +115,7 @@ export async function getVideosStats(videoIds: string[]): Promise<VideoStats[]> 
         thumbnailUrl: item.snippet.thumbnails?.medium?.url ?? item.snippet.thumbnails?.default?.url ?? null,
         publishedAt: item.snippet.publishedAt,
         durationSeconds: parseIsoDuration(item.contentDetails?.duration ?? 'PT0S'),
+        language: item.snippet.defaultAudioLanguage ?? item.snippet.defaultLanguage ?? null,
         viewCount: Number(item.statistics?.viewCount ?? 0),
         likeCount: item.statistics?.likeCount != null ? Number(item.statistics.likeCount) : null,
         commentCount: item.statistics?.commentCount != null ? Number(item.statistics.commentCount) : null,

@@ -34,6 +34,9 @@ export const videos = pgTable('videos', {
   thumbnailUrl: text('thumbnail_url'),
   publishedAt: timestamp('published_at').notNull(),
   durationSeconds: integer('duration_seconds'),
+  // YouTube's defaultAudioLanguage/defaultLanguage (e.g. "en", "en-US"), null if the
+  // uploader never set it. Used to scope growth queries to English content — see growth.ts.
+  language: text('language'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
 });

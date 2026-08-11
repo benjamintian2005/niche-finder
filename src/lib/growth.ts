@@ -8,6 +8,12 @@ import { getDb } from '@/db';
 // video instead of excluding it — views_per_hour is still normalized by the actual elapsed
 // time between snapshots, so a shorter-than-requested window just yields a noisier estimate
 // rather than no estimate at all.
+//
+// Scoped to English content for now: excludes videos whose YouTube-reported language is
+// confirmed non-English. Most videos never have defaultAudioLanguage/defaultLanguage set by
+// the uploader, so a null language is treated as "unknown" and kept rather than assumed
+// non-English (language is only populated after a video's first refresh cycle — see
+// getVideosStats in youtube.ts).
 function growthCte(toleranceHours: number) {
   const hours = Math.max(1, Math.round(toleranceHours));
   return sql`
@@ -40,6 +46,7 @@ function growthCte(toleranceHours: number) {
         coalesce(prev_in_window.view_count, prev_earliest.view_count) as view_count,
         coalesce(prev_in_window.captured_at, prev_earliest.captured_at) as captured_at
     ) prev on true
+    where v.language is null or v.language ilike 'en%'
   `;
 }
 

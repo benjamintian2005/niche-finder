@@ -97,6 +97,15 @@ async function runRefresh() {
         commentCount: v.commentCount,
       })),
     );
+    // keep the detected language fresh (used by growth.ts to scope to English content)
+    await Promise.all(
+      videoStats.map((v) =>
+        db
+          .update(videos)
+          .set({ language: v.language })
+          .where(sql`${videos.id} = ${v.videoId}`),
+      ),
+    );
   }
 
   if (channelStats.length > 0) {
