@@ -1,3 +1,5 @@
+import { decodeEntities } from './html-entities';
+
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 
 function apiKey(): string {
@@ -72,8 +74,8 @@ export async function searchVideos(
     .map((item) => ({
       videoId: item.id.videoId,
       channelId: item.snippet.channelId,
-      channelTitle: item.snippet.channelTitle,
-      title: item.snippet.title,
+      channelTitle: decodeEntities(item.snippet.channelTitle),
+      title: decodeEntities(item.snippet.title),
       thumbnailUrl: item.snippet.thumbnails?.medium?.url ?? item.snippet.thumbnails?.default?.url ?? null,
       publishedAt: item.snippet.publishedAt,
     }));
