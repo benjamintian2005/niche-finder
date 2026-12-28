@@ -1,83 +1,101 @@
 # Niche Finder
 
-A chat-driven research tool for **YouTube Automation ("faceless" AI channel) creators** to find and validate video niches based on real, tracked growth data rather than gut feel.
+A chat tool that helps creators of faceless YouTube channels (no on-camera host) find niches that are growing. It answers questions like "What is blowing up right now?" or "What niche should I start a channel in?" with view counts it collects itself on a schedule.
 
-A cron job continuously discovers and re-samples videos/channels across ~18 faceless-friendly niches (Reddit stories, top 10/facts, motivational, true crime, history, mystery/paranormal, movie recaps, luxury/money, AI/tech news, sleep/ASMR, kids education, life hacks, space/science, psychology facts, finance/investing, conspiracy, celebrity news, faceless reviews). The chat UI, backed by an LLM with tool-calling, answers questions like *"what's blowing up right now?"* or *"what niche should I start a channel in?"* using views-per-hour growth velocity computed from stored snapshot history — never estimated or guessed numbers.
+Live at [niche-finder-eight.vercel.app](https://niche-finder-eight.vercel.app).
+
+![A question in the chat, a short written answer, and a table of the videos behind it](docs/screenshot.png)
+
+*The real interface with sample data. The videos, channels and numbers in this picture are made up.*
 
 ## How it works
 
-- **Discovery** (`GET /api/cron/collect?job=discover`) — searches YouTube for each tracked niche's seed queries and upserts newly-seen channels/videos.
-- **Refresh** (`GET /api/cron/collect?job=refresh`) — re-fetches stats (views, likes, subscribers, ...) for the most recently seen videos/channels and appends a snapshot row for each, bounded to the `MAX_TRACKED_VIDEOS` most recent to cap YouTube Data API quota usage.
-- **Growth queries** (`src/lib/growth.ts`) — SQL comparing the latest snapshot against one from `windowHours` ago to derive views/hour, used to power the AI chat tools (top growing videos, niche leaderboard, small-channel breakouts, niche search).
-- **Chat** (`src/app/api/chat/route.ts`) — a Gemini model (via the AI SDK) with those growth queries exposed as tools, streamed to `src/components/chat-panel.tsx`.
+1. **Discover.** Three times a day, a job searches YouTube for each of 18 niches (Reddit stories, true crime, history, space and so on) and saves the videos and channels it finds from the last 30 days.
+2. **Refresh.** Every two hours, another job records the current views, likes and subscribers of the 2,700 most recently seen videos and their channels. Each run adds a new snapshot and keeps the old ones.
+3. **Compare.** SQL queries in `src/lib/growth.ts` compare a video's latest snapshot with an older one to get views per hour. If a video has not been tracked for the whole comparison window, its oldest snapshot is used.
+4. **Answer.** A Gemini model picks which of those queries to run and writes a short answer. It is instructed to state only numbers that a query returned.
 
-Both cron jobs are scheduled in `vercel.ts`. Vercel Hobby only allows one fire per cron entry per day, so the desired multi-times-a-day cadence is expressed as several staggered daily entries; on Pro this collapses to two entries (`discover` every 8h, `refresh` every 2h) — see the comment in `vercel.ts`.
+The tables under each answer are filled from the query results directly, so they don't depend on what the model writes.
+
+### Limits
+
+- It only knows about videos its searches have found, not all of YouTube.
+- It leaves out videos whose language is set to something other than English. Videos with no language set are kept.
+- A video needs two snapshots before it has a growth figure.
 
 ## Tech stack
 
-- [Next.js](https://nextjs.org) (App Router) + React 19
-- [AI SDK](https://ai-sdk.dev) + `@ai-sdk/google` (Gemini) for the chat agent and tool calling
-- [Neon](https://neon.tech) Postgres + [Drizzle ORM](https://orm.drizzle.team)
-- YouTube Data API v3 for discovery/stats
-- Deployed on Vercel (cron jobs configured via `vercel.ts`)
+- [Next.js](https://nextjs.org) (App Router) and React
+- [AI SDK](https://ai-sdk.dev) with Gemini for the chat and tool calls
+- [Neon](https://neon.tech) Postgres with [Drizzle ORM](https://orm.drizzle.team)
+- YouTube Data API v3
+- Vercel for hosting and scheduled jobs
 
-## Getting started
+## Run it locally
 
-### 1. Install dependencies
+You need Node.js 20.9 or newer, a Neon database, a YouTube Data API key and a Gemini API key.
 
-```bash
-npm install
-```
+1. Install the dependencies.
 
-### 2. Configure environment variables
+   ```bash
+   npm install
+   ```
 
-Create a `.env.local` with:
+2. Copy the example settings, then fill in the four values in `.env.local`.
 
-| Variable | Description |
-| --- | --- |
-| `DATABASE_URL` | Neon Postgres connection string |
-| `YOUTUBE_API_KEY` | YouTube Data API v3 key |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | Google Generative AI (Gemini) API key |
-| `CRON_SECRET` | Bearer token required by `/api/cron/collect` |
+   ```bash
+   cp .env.example .env.local
+   ```
 
-### 3. Set up the database
+   | Variable | What it is |
+   | --- | --- |
+   | `DATABASE_URL` | Neon Postgres connection string |
+   | `YOUTUBE_API_KEY` | YouTube Data API v3 key |
+   | `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini API key |
+   | `CRON_SECRET` | Any long random string. The collector only runs when a request sends it. |
 
-```bash
-npx drizzle-kit push   # create tables from src/db/schema.ts
-npx tsx scripts/seed-niches.ts   # seed the tracked niches
-```
+3. Create the tables and add the niches.
 
-### 4. Run the dev server
+   ```bash
+   npm run db:push
+   npm run db:seed
+   ```
 
-```bash
-npm run dev
-```
+4. Start the app and open [http://localhost:3000](http://localhost:3000).
 
-Open [http://localhost:3000](http://localhost:3000) to use the chat UI. Note that the chat tools will only return results once the cron jobs have collected at least two snapshots per video/channel — trigger them manually while developing:
+   ```bash
+   npm run dev
+   ```
 
-```bash
-curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/collect?job=discover"
-curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/collect?job=refresh"
-```
+5. Collect some data. The schedule only runs on Vercel, so call the collector yourself in a second terminal, using the `CRON_SECRET` from your `.env.local`.
+
+   ```bash
+   curl -H "Authorization: Bearer YOUR_CRON_SECRET" "http://localhost:3000/api/cron/collect?job=discover"
+   curl -H "Authorization: Bearer YOUR_CRON_SECRET" "http://localhost:3000/api/cron/collect?job=refresh"
+   ```
+
+   Run `refresh` again an hour or more later. Until there are two snapshots, the chat has no growth to report.
+
+One `discover` run uses about 1,800 units of YouTube's default daily limit of 10,000.
 
 ## Project structure
 
 ```
 src/
-  ai/            system prompt + chat tools (getTopGrowingVideos, getNicheLeaderboard, getSmallChannelBreakouts, searchNiches)
+  ai/                  system prompt and the four chat tools
   app/
-    api/chat/          streaming chat endpoint
-    api/cron/collect/  discover + refresh cron jobs
-  components/    chat panel UI, sources table
-  db/            Drizzle schema + client
+    api/chat/          streams answers to the chat
+    api/cron/collect/  discover and refresh jobs
+  components/          chat, answer text and tables
+  db/                  Drizzle schema and client
   lib/
-    youtube.ts   YouTube Data API client (search, video stats, channel stats)
-    growth.ts    growth-velocity SQL queries used by the chat tools
+    growth.ts          growth queries
+    youtube.ts         YouTube Data API client
 scripts/
-  seed-niches.ts seeds the tracked niches table
-vercel.ts        cron schedule + Vercel project config
+  seed-niches.ts       the list of niches and their search terms
+vercel.ts              job schedule
 ```
 
-## Deploying
+## Deploy
 
-Deploy to [Vercel](https://vercel.com/new) and set the same environment variables from step 2 in the project settings. `vercel.ts` registers the cron jobs automatically on deploy.
+Import the repository on [Vercel](https://vercel.com/new) and add the same four variables in the project settings. `vercel.ts` sets up the schedule. Each job is listed once per run because Vercel's Hobby plan allows each entry to run only once a day.
