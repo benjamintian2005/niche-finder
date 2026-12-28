@@ -161,7 +161,7 @@ function VideoTable({ videos }: { videos: VideoRow[] }) {
             {videos.map((v) => {
               const phoneDetails = [
                 `${formatNumber(v.viewsNow)} views`,
-                v.subscriberCount != null ? `${formatNumber(v.subscriberCount)} subscribers` : null,
+                v.subscriberCount != null ? `${formatNumber(v.subscriberCount)} subs` : null,
                 v.format === 'short' ? 'Short' : v.format === 'long' ? 'Long' : null,
                 ...v.nicheSlugs.map(nicheName),
               ].filter((detail) => detail !== null);

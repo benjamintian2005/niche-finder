@@ -116,7 +116,7 @@ export function ChatPanel() {
                   <button
                     type="button"
                     onClick={() => ask(question)}
-                    className="w-full py-3 text-left cursor-pointer hover:underline"
+                    className="w-full py-3 text-left cursor-pointer hover:underline outline-offset-2"
                   >
                     {question}
                   </button>

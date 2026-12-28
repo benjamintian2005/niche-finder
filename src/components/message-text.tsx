@@ -4,20 +4,23 @@ import type { ReactNode } from 'react';
 // headings, lists, bold, italic) so visitors don't see raw asterisks. Anything else stays as
 // plain text.
 
-const BOLD = /^\*\*[^*]+\*\*$/;
-const ITALIC = /^\*[^*]+\*$/;
+// The closing ** is optional at the end of the text, so bold doesn't flash asterisks while it
+// streams in. The boundary checks leave asterisks inside words alone ("Sh*t", "f***").
+const EMPHASIS =
+  /((?<![\w*])\*\*(?=[^\s*]).+?(?:\*\*(?![\w*])|$)|(?<![\w*])\*(?=[^\s*])[^*\n]+\*(?![\w*]))/;
 
 function inline(text: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*|(?<![\w*])\*[^*\s][^*\n]*\*(?![\w*]))/).map((piece, i) => {
-    if (BOLD.test(piece)) {
+  // split() with a capture group puts the matches at the odd positions.
+  return text.split(EMPHASIS).map((piece, i) => {
+    if (i % 2 === 0) return piece;
+    if (piece.startsWith('**')) {
       return (
         <strong key={i} className="font-semibold">
-          {piece.slice(2, -2)}
+          {piece.slice(2).replace(/\*\*$/, '')}
         </strong>
       );
     }
-    if (ITALIC.test(piece)) return <em key={i}>{piece.slice(1, -1)}</em>;
-    return piece;
+    return <em key={i}>{piece.slice(1, -1)}</em>;
   });
 }
 
